@@ -1,0 +1,194 @@
+name: cinemaseat
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: cinemaseat_nginx
+    restart: unless-stopped
+    ports:
+      - "8080:80"
+    volumes:
+      - ./infra/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      browse-service:
+        condition: service_healthy
+      booking-service:
+        condition: service_healthy
+      payment-service:
+        condition: service_healthy
+    networks:
+      - cinemaseat_net
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost/health"]
+      interval: 10s
+      timeout: 2s
+      retries: 5
+    logging: *default-logging
+
+  browse-service:
+    build:
+      context: .
+      dockerfile: services/browse/Dockerfile
+    container_name: cinemaseat_browse
+    restart: unless-stopped
+    environment:
+      ENVIRONMENT: ${ENVIRONMENT:-development}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      BROWSE_DATABASE_URL: ${BROWSE_DATABASE_URL}
+      REDIS_URL: ${REDIS_URL}
+      BOOKING_SERVICE_URL: ${BOOKING_SERVICE_URL}
+      PAYMENT_SERVICE_URL: ${PAYMENT_SERVICE_URL}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - cinemaseat_net
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; r=urllib.request.urlopen('http://localhost:8000/health/live', timeout=2); sys.exit(0 if r.status==200 else 1)"]
+      interval: 10s
+      timeout: 2s
+      retries: 5
+      start_period: 10s
+    logging: *default-logging
+
+  booking-service:
+    build:
+      context: .
+      dockerfile: services/booking/Dockerfile
+    container_name: cinemaseat_booking
+    restart: unless-stopped
+    environment:
+      ENVIRONMENT: ${ENVIRONMENT:-development}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      BOOKING_DATABASE_URL: ${BOOKING_DATABASE_URL}
+      REDIS_URL: ${REDIS_URL}
+      BROWSE_SERVICE_URL: ${BROWSE_SERVICE_URL}
+      PAYMENT_SERVICE_URL: ${PAYMENT_SERVICE_URL}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL}
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN}
+      HOLD_TTL_SECONDS: ${HOLD_TTL_SECONDS:-300}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - cinemaseat_net
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; r=urllib.request.urlopen('http://localhost:8000/health/live', timeout=2); sys.exit(0 if r.status==200 else 1)"]
+      interval: 10s
+      timeout: 2s
+      retries: 5
+      start_period: 10s
+    logging: *default-logging
+
+  payment-service:
+    build:
+      context: .
+      dockerfile: services/payment/Dockerfile
+    container_name: cinemaseat_payment
+    restart: unless-stopped
+    environment:
+      ENVIRONMENT: ${ENVIRONMENT:-development}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      PAYMENT_DATABASE_URL: ${PAYMENT_DATABASE_URL}
+      REDIS_URL: ${REDIS_URL}
+      GATEWAY_BASE_URL: ${GATEWAY_BASE_URL}
+      BROWSE_SERVICE_URL: ${BROWSE_SERVICE_URL}
+      BOOKING_SERVICE_URL: ${BOOKING_SERVICE_URL}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL}
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN}
+      PAYMENT_PENDING_TTL_SECONDS: ${PAYMENT_PENDING_TTL_SECONDS:-600}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - cinemaseat_net
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; r=urllib.request.urlopen('http://localhost:8000/health/live', timeout=2); sys.exit(0 if r.status==200 else 1)"]
+      interval: 10s
+      timeout: 2s
+      retries: 5
+      start_period: 10s
+    logging: *default-logging
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: cinemaseat_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      BROWSE_DB_NAME: ${BROWSE_DB_NAME}
+      BROWSE_DB_USER: ${BROWSE_DB_USER}
+      BROWSE_DB_PASSWORD: ${BROWSE_DB_PASSWORD}
+      BOOKING_DB_NAME: ${BOOKING_DB_NAME}
+      BOOKING_DB_USER: ${BOOKING_DB_USER}
+      BOOKING_DB_PASSWORD: ${BOOKING_DB_PASSWORD}
+      PAYMENT_DB_NAME: ${PAYMENT_DB_NAME}
+      PAYMENT_DB_USER: ${PAYMENT_DB_USER}
+      PAYMENT_DB_PASSWORD: ${PAYMENT_DB_PASSWORD}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./infra/postgres/init:/docker-entrypoint-initdb.d:ro
+    networks:
+      - cinemaseat_net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+    logging: *default-logging
+
+  redis:
+    image: redis:7-alpine
+    container_name: cinemaseat_redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    networks:
+      - cinemaseat_net
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 2s
+      retries: 10
+    logging: *default-logging
+
+  gateway:
+    image: asifmahmoud414/mock-gateway:latest
+    container_name: cinemaseat_gateway
+    restart: unless-stopped
+    ports:
+      - "9000:9000"
+    networks:
+      - cinemaseat_net
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:9000 >/dev/null 2>&1 || exit 0"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+    logging: *default-logging
+
+networks:
+  cinemaseat_net:
+    driver: bridge
+    internal: false
+
+volumes:
+  postgres_data:
+  redis_data:

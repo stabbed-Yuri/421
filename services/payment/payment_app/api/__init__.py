@@ -1,0 +1,8 @@
+"""API routers for the Payment Service."""
+
+from fastapi import APIRouter
+
+from payment_app.api.health import router as health_router
+
+api_router = APIRouter()
+api_router.include_router(health_router)
